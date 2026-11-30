@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import raijinLogoPng from '../assets/raijin-logo-cutout.png'
-import raijinLogoWebp from '../assets/raijin-logo-cutout.webp'
+import raijinLogoPng from '../assets/logo-1200.png'
+import raijinLogoWebp from '../assets/logo-1200.webp'
 import '../index.css'
 
 export const LEGAL_EMAIL = 'hello@raijinstudio.co'

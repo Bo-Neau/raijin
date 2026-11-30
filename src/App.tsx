@@ -15,43 +15,29 @@ import './index.css'
 import { Fog } from './components/ui/fog'
 import { RainBackground } from './components/ui/rain'
 import { StormClouds } from './components/ui/storm-clouds'
-import raijinLogoPng from './assets/raijin-logo-cutout.png'
-import raijinLogoWebp from './assets/raijin-logo-cutout.webp'
+import raijinLogoPng from './assets/logo-1200.png'
+import raijinLogoWebp from './assets/logo-1200.webp'
 
-import f00j from './assets/frames/f00.jpg'; import f00w from './assets/frames/f00.webp'
-import f01j from './assets/frames/f01.jpg'; import f01w from './assets/frames/f01.webp'
-import f02j from './assets/frames/f02.jpg'; import f02w from './assets/frames/f02.webp'
-import f03j from './assets/frames/f03.jpg'; import f03w from './assets/frames/f03.webp'
-import f04j from './assets/frames/f04.jpg'; import f04w from './assets/frames/f04.webp'
-import f05j from './assets/frames/f05.jpg'; import f05w from './assets/frames/f05.webp'
-import f06j from './assets/frames/f06.jpg'; import f06w from './assets/frames/f06.webp'
-import f07j from './assets/frames/f07.jpg'; import f07w from './assets/frames/f07.webp'
-import f08j from './assets/frames/f08.jpg'; import f08w from './assets/frames/f08.webp'
-import f09j from './assets/frames/f09.jpg'; import f09w from './assets/frames/f09.webp'
-import f10j from './assets/frames/f10.jpg'; import f10w from './assets/frames/f10.webp'
-import f11j from './assets/frames/f11.jpg'; import f11w from './assets/frames/f11.webp'
-import f12j from './assets/frames/f12.jpg'; import f12w from './assets/frames/f12.webp'
-import f13j from './assets/frames/f13.jpg'; import f13w from './assets/frames/f13.webp'
-import f14j from './assets/frames/f14.jpg'; import f14w from './assets/frames/f14.webp'
-import f15j from './assets/frames/f15.jpg'; import f15w from './assets/frames/f15.webp'
-import f16j from './assets/frames/f16.jpg'; import f16w from './assets/frames/f16.webp'
-import f17j from './assets/frames/f17.jpg'; import f17w from './assets/frames/f17.webp'
-import f18j from './assets/frames/f18.jpg'; import f18w from './assets/frames/f18.webp'
-import f19j from './assets/frames/f19.jpg'; import f19w from './assets/frames/f19.webp'
-import f20j from './assets/frames/f20.jpg'; import f20w from './assets/frames/f20.webp'
+import s0j from './assets/hero/s0.jpg'; import s0w from './assets/hero/s0.webp'
+import s1j from './assets/hero/s1.jpg'; import s1w from './assets/hero/s1.webp'
+import s2j from './assets/hero/s2.jpg'; import s2w from './assets/hero/s2.webp'
+import s3j from './assets/hero/s3.jpg'; import s3w from './assets/hero/s3.webp'
+import s4j from './assets/hero/s4.jpg'; import s4w from './assets/hero/s4.webp'
+import s5j from './assets/hero/s5.jpg'; import s5w from './assets/hero/s5.webp'
+import s6j from './assets/hero/s6.jpg'; import s6w from './assets/hero/s6.webp'
 
 const FRAMES: Array<{ jpg: string; webp: string }> = [
-  { jpg: f00j, webp: f00w }, { jpg: f01j, webp: f01w }, { jpg: f02j, webp: f02w },
-  { jpg: f03j, webp: f03w }, { jpg: f04j, webp: f04w }, { jpg: f05j, webp: f05w },
-  { jpg: f06j, webp: f06w }, { jpg: f07j, webp: f07w }, { jpg: f08j, webp: f08w },
-  { jpg: f09j, webp: f09w }, { jpg: f10j, webp: f10w }, { jpg: f11j, webp: f11w },
-  { jpg: f12j, webp: f12w }, { jpg: f13j, webp: f13w }, { jpg: f14j, webp: f14w },
-  { jpg: f15j, webp: f15w }, { jpg: f16j, webp: f16w }, { jpg: f17j, webp: f17w },
-  { jpg: f18j, webp: f18w }, { jpg: f19j, webp: f19w }, { jpg: f20j, webp: f20w },
+  { jpg: s0j, webp: s0w },
+  { jpg: s1j, webp: s1w },
+  { jpg: s2j, webp: s2w },
+  { jpg: s3j, webp: s3w },
+  { jpg: s4j, webp: s4w },
+  { jpg: s5j, webp: s5w },
+  { jpg: s6j, webp: s6w },
 ]
 
-const REST_FRAME = 3
-const STRIKE_FRAMES = [4, 7, 16, 17, 19, 20]
+const REST_FRAME = 0
+const STRIKE_FRAMES = [1, 2, 3, 4, 5, 6]
 
 type Phase = 'rest' | 'flash' | 'peak' | 'hold' | 'fade' | 'after'
 
