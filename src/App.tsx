@@ -214,14 +214,14 @@ function FrameSequence({ onFlashChange }: { onFlashChange?: (f: boolean) => void
   return (
     <>
       <div className={`frame-seq frame-seq-back ${flashing ? 'flashing' : ''} phase-${phase}`}>
-        <div className="parallax">
-          <div className={`camera-zoom ${phase === 'peak' ? 'flinch' : ''}`}>
+        <div className={`parallax ${phase === 'peak' ? 'flinch' : ''}`}>
+          <div className="camera-zoom">
             <picture>
               <source srcSet={current.webp} type="image/webp" />
               <img
                 src={current.jpg}
                 alt=""
-                className="frame-seq-img camera-pan"
+                className="frame-seq-img"
                 style={{ filter: filterMain }}
                 decoding="async"
               />
@@ -236,7 +236,7 @@ function FrameSequence({ onFlashChange }: { onFlashChange?: (f: boolean) => void
             <img
               src={current.jpg}
               alt=""
-              className="frame-seq-img camera-pan"
+              className="frame-seq-img"
               style={{ filter: `brightness(${peak}) contrast(1.1) saturate(0)` }}
               decoding="async"
             />
@@ -262,8 +262,12 @@ function FrameSequence({ onFlashChange }: { onFlashChange?: (f: boolean) => void
           <img
             src={current.jpg}
             alt=""
-            className="frame-seq-fg-img camera-pan"
-            style={{ filter: `brightness(${flashing ? peak * 0.9 : 0}) blur(8px) saturate(0.5)` }}
+            className="frame-seq-fg-img"
+            /* Opacity only. The blur + saturate now live in CSS as a static
+               filter, so this layer is rasterized once and merely composited
+               at a new alpha on each strike — instead of re-running an 8px
+               blur over 3.2 Mpx every time `brightness()` changed. */
+            style={{ opacity: flashing ? Math.min(0.55, peak * 0.9 * 0.42) : 0 }}
             decoding="async"
           />
         </picture>
@@ -742,8 +746,17 @@ function ScrollProgress() {
   const [pct, setPct] = useState(0)
   useEffect(() => {
     let raf = 0
+    // `scrollHeight` is cached, because reading it forces a synchronous
+    // layout — doing that inside the scroll handler meant a forced reflow on
+    // every scroll frame. It is re-measured by a ResizeObserver rather than
+    // only at mount: at mount the hero is still collapsed (the `loaded` class
+    // lands 40ms later) and reveal sections have not expanded, so the height
+    // measured then is wrong and would stick.
+    let max = 0
+    const measure = () => {
+      max = document.documentElement.scrollHeight - window.innerHeight
+    }
     const update = () => {
-      const max = document.documentElement.scrollHeight - window.innerHeight
       const p = max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0
       setPct(p * 100)
       raf = 0
@@ -752,18 +765,24 @@ function ScrollProgress() {
       if (raf) return
       raf = requestAnimationFrame(update)
     }
-    update()
+    const remeasure = () => { measure(); onScroll() }
+    remeasure()
+    // Fires only when the document actually changes height (reveals, fonts,
+    // images), not per frame.
+    const ro = new ResizeObserver(remeasure)
+    ro.observe(document.documentElement)
     window.addEventListener('scroll', onScroll, { passive: true })
-    window.addEventListener('resize', onScroll, { passive: true })
+    window.addEventListener('resize', remeasure, { passive: true })
     return () => {
+      ro.disconnect()
       window.removeEventListener('scroll', onScroll)
-      window.removeEventListener('resize', onScroll)
+      window.removeEventListener('resize', remeasure)
       if (raf) cancelAnimationFrame(raf)
     }
   }, [])
   return (
     <div className="scroll-progress" aria-hidden>
-      <div className="scroll-progress-fill" style={{ width: `${pct}%` }} />
+      <div className="scroll-progress-fill" style={{ transform: `scaleX(${pct / 100})` }} />
     </div>
   )
 }
