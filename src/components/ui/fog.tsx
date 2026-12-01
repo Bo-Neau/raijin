@@ -1,9 +1,14 @@
 /**
- * Procedural volumetric fog/mist using layered SVG turbulence noise.
- * Two layers drift in opposite directions at different speeds + blur amounts
- * to create depth. The whole layer fades in/out based on the `active` prop —
- * intended to be wired to a "flashing"/strike state so fog only appears
- * during lightning peaks (more atmospheric realism).
+ * Volumetric fog/mist, two drifting layers.
+ * The layers drift in opposite directions at different speeds to create
+ * depth, and fade in/out on the `active` prop so fog only appears around a
+ * lightning peak.
+ *
+ * These used to be two 200%x140% surfaces running feTurbulence at 3-4
+ * octaves plus a 14-22px blur — measured at 17.4 Mpx of per-pixel Perlin
+ * noise on a 3.1 Mpx screen, and the single most expensive thing in the
+ * hero. The shape is now built from layered radial gradients in index.css,
+ * which the compositor handles directly. The filter defs are gone with it.
  */
 
 interface FogProps {
@@ -44,31 +49,6 @@ export function Fog({ active, intensity = 0.7, color = '#f0f8ff', speed = 1 }: F
         }}
       />
 
-      {/* SVG turbulence filter — referenced via CSS filter url(#...) below */}
-      <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden>
-        <defs>
-          <filter id="fog-noise-a" x="0%" y="0%" width="100%" height="100%">
-            <feTurbulence type="fractalNoise" baseFrequency="0.012 0.025" numOctaves="3" seed="2" />
-            <feColorMatrix
-              type="matrix"
-              values="0 0 0 0 1
-                      0 0 0 0 1
-                      0 0 0 0 1
-                      0 0 0 0.85 -0.15"
-            />
-          </filter>
-          <filter id="fog-noise-b" x="0%" y="0%" width="100%" height="100%">
-            <feTurbulence type="fractalNoise" baseFrequency="0.006 0.014" numOctaves="4" seed="9" />
-            <feColorMatrix
-              type="matrix"
-              values="0 0 0 0 1
-                      0 0 0 0 1
-                      0 0 0 0 1
-                      0 0 0 0.7 -0.1"
-            />
-          </filter>
-        </defs>
-      </svg>
     </div>
   )
 }

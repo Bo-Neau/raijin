@@ -65,8 +65,11 @@ body {
   inset: -50px;
   pointer-events: none;
   z-index: 9999;
-  opacity: 0.04;
-  mix-blend-mode: overlay;
+  /* No `mix-blend-mode`. A full-page blend at z-index 9999 forces the
+     compositor to read back everything underneath on any frame the page
+     changes — 3.9 Mpx of readback to show a texture at 4% opacity. Plain
+     alpha over a near-black page looks all but identical. */
+  opacity: 0.035;
   background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.6 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
 }
 
@@ -119,22 +122,32 @@ body {
   left: -50%;
   width: 200%;
   height: 140%;
-  background-color: currentColor;
-  /* `will-change: filter` was here too — it pins a separate filter buffer for
-     the layer's whole lifetime, even at opacity 0. Transform alone is enough. */
+  /* No background-color: the gradients above carry the shape now. */
   will-change: transform;
 }
 
+/* Gradient bloom, not turbulence. These were two 200%x140% surfaces running
+   feTurbulence (3-4 octaves) plus a 14-22px blur — 17.4 Mpx of per-pixel
+   Perlin noise on a 3.1 Mpx screen, recomputed as the layer's transform
+   animated, and the single most expensive thing in the hero. Layered radial
+   gradients read the same at a strike and composite directly. */
 .fog-layer-back {
-  filter: url(#fog-noise-a) blur(14px);
   opacity: 0.55;
   animation: fogDriftRight linear infinite;
+  background-color: transparent;
+  background-repeat: no-repeat;
+  background-image:
+    radial-gradient(ellipse 70% 45% at 30% 38%, rgba(240, 248, 255, 0.50) 0%, rgba(240, 248, 255, 0) 68%),
+    radial-gradient(ellipse 55% 38% at 72% 55%, rgba(240, 248, 255, 0.34) 0%, rgba(240, 248, 255, 0) 72%);
 }
 
 .fog-layer-front {
-  filter: url(#fog-noise-b) blur(22px);
   opacity: 0.4;
   animation: fogDriftLeft linear infinite;
+  background-color: transparent;
+  background-repeat: no-repeat;
+  background-image:
+    radial-gradient(ellipse 60% 40% at 58% 44%, rgba(240, 248, 255, 0.42) 0%, rgba(240, 248, 255, 0) 70%);
 }
 
 @keyframes fogDriftRight {
@@ -161,9 +174,20 @@ body {
   /* Hint to the browser: render with smooth filtering */
   image-rendering: -webkit-optimize-contrast;
   image-rendering: crisp-edges;
-  /* Default (no .flashing) = slow afterglow fade-out */
-  transition: filter 1500ms ease-out;
+  /* STATIC grade — rasterised once, then only composited. The strike used to
+     animate `brightness()` here over 1500ms across a full-bleed image; it now
+     rides on opacity (see FrameSequence), which the compositor handles
+     without repainting. Rest is opacity 0, which is what `brightness(0)`
+     amounted to anyway against a black page. */
+  filter: contrast(1.15) saturate(0);
+  opacity: 0;
+  transition: opacity 1500ms ease-out;
+  will-change: opacity;
 }
+
+/* Inside the afterimage the wrapper owns visibility, so the image itself
+   stays fully opaque. */
+.afterimage .frame-seq-img { opacity: 1; transition: none; }
 
 .frame-seq.flashing .frame-seq-img {
   /* During flash = quick rise to peak */
@@ -979,7 +1003,8 @@ body {
    from `.camera-zoom`, which animates `transform` on the compositor. */
 
 /* Phase-aware transition timing for bloom spike */
-.frame-seq.phase-peak .frame-seq-img { transition: filter 200ms ease-out; }
+.frame-seq.phase-peak .frame-seq-img { transition: opacity 200ms ease-out; }
+.frame-seq.phase-peak .afterimage .frame-seq-img { transition: none; }
 
 /* Afterimage layer (duplicate frame, screen-blend, 30% during peak, fade 400ms later) */
 .afterimage {
@@ -1125,50 +1150,10 @@ body {
   z-index: 6;
 }
 
-/* ── Cloud band — visual bridge between sections ────────────────────────── */
-.cloud-band {
-  position: relative;
-  width: 100%;
-  overflow: hidden;
-  background: linear-gradient(to bottom, #0a0a0a 0%, #0c0c0c 50%, #0a0a0a 100%);
-  isolation: isolate;
-  /* Soft fade-into-neighbouring-sections via masking */
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 82%, transparent 100%);
-          mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 82%, transparent 100%);
-}
-
-.cloud-band .cloud-layer {
-  position: absolute;
-  top: -20%;
-  left: -200%;
-  width: 400%; /* extra room so the loop wraps invisibly */
-  height: 140%;
-  will-change: transform;
-  animation-name: cloudDriftRight;
-  animation-timing-function: linear;
-  animation-iteration-count: infinite;
-}
-
-.cloud-band .cloud-back  {
-  filter: url(#cloud-noise-back) blur(28px);
-  opacity: 0.55;
-  animation-direction: normal;
-}
-.cloud-band .cloud-mid {
-  filter: url(#cloud-noise-mid) blur(18px);
-  opacity: 0.65;
-  animation-direction: reverse;
-}
-.cloud-band .cloud-front {
-  filter: url(#cloud-noise-front) blur(10px);
-  opacity: 0.85;
-  animation-direction: normal;
-}
-
-@keyframes cloudDriftRight {
-  from { transform: translate3d(0, 0, 0); }
-  to   { transform: translate3d(25%, 0, 0); }
-}
+/* The `.cloud-band` block that used to live here was dead: no component has
+   rendered it since the hero was rebuilt, and its three rules referenced
+   `url(#cloud-noise-back|mid|front)` filters that no longer exist anywhere in
+   the project. Removed rather than left to rot. */
 
 /* ── StormClouds (faithful port from raijin/project/ambient.jsx) ────────── */
 .storm-clouds {
@@ -2278,32 +2263,6 @@ button:focus-visible {
    JS always runs here (the site is a React SPA), so the attribute is a safe
    thing to key off; the prefers-reduced-motion block below is unaffected.
    ══════════════════════════════════════════════════════════════════════════ */
-
-/* ── Cheap fog: 'reduced' and 'minimal' ─────────────────────────────────────
-   Fog is the single most expensive layer — two 200%x140% surfaces running
-   feTurbulence at 3-4 octaves plus a 14-22px blur, about 5.6x the viewport.
-   The gradient bloom below reads much the same during a strike and costs a
-   composite instead of per-pixel noise. */
-.site[data-fx="reduced"] .fog-layer-back,
-.site[data-fx="reduced"] .fog-layer-front,
-.site[data-fx="minimal"] .fog-layer-back,
-.site[data-fx="minimal"] .fog-layer-front {
-  filter: none;
-  will-change: opacity;
-  background-color: transparent;
-  background-repeat: no-repeat;
-}
-.site[data-fx="reduced"] .fog-layer-back,
-.site[data-fx="minimal"] .fog-layer-back {
-  background-image:
-    radial-gradient(ellipse 70% 45% at 30% 38%, rgba(240, 248, 255, 0.50) 0%, rgba(240, 248, 255, 0) 68%),
-    radial-gradient(ellipse 55% 38% at 72% 55%, rgba(240, 248, 255, 0.34) 0%, rgba(240, 248, 255, 0) 72%);
-}
-.site[data-fx="reduced"] .fog-layer-front,
-.site[data-fx="minimal"] .fog-layer-front {
-  background-image:
-    radial-gradient(ellipse 60% 40% at 58% 44%, rgba(240, 248, 255, 0.42) 0%, rgba(240, 248, 255, 0) 70%);
-}
 
 /* ── 'minimal' only: phones and tablets ──────────────────────────────────── */
 

@@ -41,10 +41,6 @@ const STRIKE_FRAMES = [1, 2, 3, 4, 5, 6]
 
 type Phase = 'rest' | 'flash' | 'peak' | 'hold' | 'fade' | 'after'
 
-const prefersReducedMotion = () =>
-  typeof window !== 'undefined' &&
-  window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-
 /**
  * ONE definition of "mobile", used by the hook, the plain helper, and the
  * matching @media block in index.css. These used to disagree: isMobile() was
@@ -58,10 +54,6 @@ const prefersReducedMotion = () =>
  * Keep this string in sync with the MOBILE RASTER BUDGET block in index.css.
  */
 const MOBILE_QUERY = '(max-width: 768px), (pointer: coarse) and (max-width: 1180px)'
-
-const isMobile = () =>
-  typeof window !== 'undefined' &&
-  window.matchMedia?.(MOBILE_QUERY).matches
 
 /**
  * Effects tier.
@@ -318,10 +310,18 @@ function FrameSequence({ onFlashChange }: { onFlashChange?: (f: boolean) => void
     }
   }, [inView])
 
-  const brightness = flashing ? peak : 0
-  const filterMain = phase === 'peak'
-    ? `brightness(${brightness}) contrast(1.4) saturate(0.15)`
-    : `brightness(${brightness}) contrast(1.1) saturate(0)`
+  /**
+   * The strike is driven by OPACITY, not by `filter`.
+   *
+   * This used to animate `brightness()` from 0 to `peak` over 1500ms on two
+   * full-bleed images — a shader pass across the whole viewport for a second
+   * and a half, every few seconds, on the two largest layers on the page.
+   * At rest the frame was `brightness(0)`, i.e. pure black against a black
+   * page, which is exactly what `opacity: 0` gives for free. The grade
+   * (contrast/desaturate) is now a static filter in CSS, rasterised once,
+   * and the per-strike randomness rides on the final opacity instead.
+   */
+  const strikeOpacity = flashing ? Math.min(1, peak / 1.44) : 0
 
   const current = FRAMES[frameIdx]
 
@@ -336,7 +336,7 @@ function FrameSequence({ onFlashChange }: { onFlashChange?: (f: boolean) => void
                 src={current.jpg}
                 alt=""
                 className="frame-seq-img"
-                style={{ filter: filterMain }}
+                style={{ opacity: strikeOpacity }}
                 decoding="async"
               />
             </picture>
@@ -356,7 +356,6 @@ function FrameSequence({ onFlashChange }: { onFlashChange?: (f: boolean) => void
                 src={current.jpg}
                 alt=""
                 className="frame-seq-img"
-                style={{ filter: `brightness(${peak}) contrast(1.1) saturate(0)` }}
                 decoding="async"
               />
             </picture>
@@ -447,66 +446,126 @@ import thunderUrl from './assets/thunder.mp3'
 const LS_AUDIO = 'raijin:audio-on'
 
 function ThunderEngine() {
+  /**
+   * Why the toggle was dead on some devices — five separate causes:
+   *
+   * 1. `available` was switched off for `isMobile()`, which since the
+   *    breakpoint unification means every phone, tablet and touch laptop up
+   *    to 1180px. Those devices rendered the DISABLED button, so the control
+   *    could not be clicked at all.
+   * 2. It was also switched off for `prefers-reduced-motion`, which killed
+   *    audio on desktops where someone had that OS setting on. Reduced
+   *    motion is a motion preference, not a silence preference; it now only
+   *    affects the DEFAULT, and the toggle still works.
+   * 3. The AudioContext was created in an effect reacting to `enabled`,
+   *    i.e. outside the user gesture. Browsers start such a context
+   *    `suspended` and reject `resume()` without a gesture. For a returning
+   *    visitor whose preference came back from localStorage, the context was
+   *    built at page load with no gesture anywhere near it — permanently
+   *    suspended, permanently silent.
+   * 4. The click handler deferred the resume with `setTimeout(..., 30)`.
+   *    Safari requires `resume()` to be called synchronously inside the
+   *    gesture handler, so the deferred call was rejected; and at +30ms the
+   *    context often did not exist yet, because the effect that created it
+   *    had not run. A race on top of a policy violation.
+   * 5. The 634 KB sample only began downloading after enabling, with no
+   *    feedback, so even when everything worked the first strikes were
+   *    silent and the button looked broken.
+   *
+   * The fix: availability means "the browser has the API", nothing more. The
+   * context is created and resumed synchronously inside the gesture, is
+   * suspended rather than closed when muted (so the decoded buffer stays
+   * valid and re-enabling is instant), and a returning visitor's context is
+   * armed on their first interaction anywhere on the page.
+   */
   const [enabled, setEnabled] = useState<boolean>(() => {
     try { return localStorage.getItem(LS_AUDIO) === '1' } catch { return false }
   })
   const [available, setAvailable] = useState(true)
+  const [loading, setLoading] = useState(false)
   const ctxRef = useRef<AudioContext | null>(null)
   const masterRef = useRef<GainNode | null>(null)
   const bufferRef = useRef<AudioBuffer | null>(null)
   const loadingRef = useRef(false)
 
-  useEffect(() => {
-    if (prefersReducedMotion() || isMobile()) {
-      setAvailable(false); setEnabled(false)
-    }
-  }, [])
+  const getAC = () =>
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+
+  // Availability is API support. Nothing else.
+  useEffect(() => { if (!getAC()) setAvailable(false) }, [])
 
   useEffect(() => {
-    try { localStorage.setItem(LS_AUDIO, enabled ? '1' : '0') } catch {}
+    try { localStorage.setItem(LS_AUDIO, enabled ? '1' : '0') } catch { /* private mode */ }
   }, [enabled])
 
+  /** Synchronous on purpose: must complete inside the user gesture. */
+  const startAudio = useCallback((): AudioContext | null => {
+    let ctx = ctxRef.current
+    if (!ctx) {
+      const AC = getAC()
+      if (!AC) { setAvailable(false); return null }
+      try { ctx = new AC() } catch { setAvailable(false); return null }
+      ctxRef.current = ctx
+      const master = ctx.createGain()
+      master.gain.value = 0.85
+      master.connect(ctx.destination)
+      masterRef.current = master
+    }
+    // No await, no setTimeout — Safari drops the gesture otherwise.
+    if (ctx.state !== 'running') ctx.resume().catch(() => {})
+    return ctx
+  }, [])
+
+  const loadBuffer = useCallback((ctx: AudioContext) => {
+    if (bufferRef.current || loadingRef.current) return
+    loadingRef.current = true
+    setLoading(true)
+    fetch(thunderUrl)
+      .then((r) => {
+        if (!r.ok) throw new Error(`thunder sample HTTP ${r.status}`)
+        return r.arrayBuffer()
+      })
+      // Older Safari only supports the callback form of decodeAudioData.
+      .then((ab) => new Promise<AudioBuffer>((resolve, reject) => {
+        const maybe = ctx.decodeAudioData(ab, resolve, reject)
+        if (maybe && typeof maybe.then === 'function') maybe.then(resolve, reject)
+      }))
+      .then((buf) => { bufferRef.current = buf })
+      .catch((err) => { console.warn('Thunder sample failed to load:', err) })
+      .finally(() => { loadingRef.current = false; setLoading(false) })
+  }, [])
+
+  // Returning visitor: the preference is remembered, but a context may only
+  // be started by a gesture — so arm it on their first interaction anywhere.
   useEffect(() => {
     if (!enabled || !available) return
-    let cancelled = false
-    let ctx: AudioContext
-    try {
-      const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
-      ctx = new AC()
-    } catch {
-      setAvailable(false); return
+    if (ctxRef.current && ctxRef.current.state === 'running') return
+    const arm = () => {
+      const ctx = startAudio()
+      if (ctx) loadBuffer(ctx)
+      detach()
     }
-    ctxRef.current = ctx
-    const master = ctx.createGain()
-    master.gain.value = 0.85
-    master.connect(ctx.destination)
-    masterRef.current = master
-
-    if (!bufferRef.current && !loadingRef.current) {
-      loadingRef.current = true
-      fetch(thunderUrl)
-        .then((r) => r.arrayBuffer())
-        .then((ab) => ctx.decodeAudioData(ab))
-        .then((buf) => { if (!cancelled) bufferRef.current = buf })
-        .catch((err) => { console.warn('Thunder sample failed to load:', err) })
-        .finally(() => { loadingRef.current = false })
+    const detach = () => {
+      window.removeEventListener('pointerdown', arm)
+      window.removeEventListener('touchstart', arm)
+      window.removeEventListener('keydown', arm)
     }
+    window.addEventListener('pointerdown', arm)
+    window.addEventListener('touchstart', arm)
+    window.addEventListener('keydown', arm)
+    return detach
+  }, [enabled, available, startAudio, loadBuffer])
 
-    return () => {
-      cancelled = true
-      try { ctx.close() } catch {}
-      ctxRef.current = null; masterRef.current = null
-    }
-  }, [enabled, available])
-
-  const ensureRunning = useCallback(() => {
-    const ctx = ctxRef.current
-    if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {})
+  // Close for real only when the component goes away.
+  useEffect(() => () => {
+    try { ctxRef.current?.close() } catch { /* already closed */ }
+    ctxRef.current = null; masterRef.current = null
   }, [])
 
   const fireRumble = useCallback((peak: number) => {
     const ctx = ctxRef.current, master = masterRef.current, buf = bufferRef.current
-    if (!ctx || !master || !buf) return
+    if (!ctx || !master || !buf || ctx.state !== 'running') return
     const now = ctx.currentTime
     const rate = 0.78 + Math.random() * 0.42
     const vol  = (0.55 + Math.random() * 0.45) * Math.min(1, peak / 1.4)
@@ -529,10 +588,7 @@ function ThunderEngine() {
     src.start(now, startOffset)
     src.stop(now + playableDur + 0.05)
 
-    // Tear the nodes out of the graph once the sample finishes. Without this
-    // every strike left its GainNode permanently connected to master, so the
-    // audio graph grew by one summing input per strike and kept processing
-    // all of them for the life of the page.
+    // Without this every strike left a GainNode wired into master forever.
     src.onended = () => {
       try { src.disconnect(); env.disconnect() } catch { /* already gone */ }
       src.onended = null
@@ -543,12 +599,11 @@ function ThunderEngine() {
     if (!enabled || !available) return
     const onStrike = (e: Event) => {
       const peak = (e as CustomEvent<{ peak: number }>).detail?.peak ?? 1.3
-      ensureRunning()
       fireRumble(peak)
     }
     window.addEventListener('raijin:strike-start', onStrike)
     return () => window.removeEventListener('raijin:strike-start', onStrike)
-  }, [enabled, available, fireRumble, ensureRunning])
+  }, [enabled, available, fireRumble])
 
   if (!available) {
     return (
@@ -559,18 +614,29 @@ function ThunderEngine() {
     )
   }
 
+  const toggle = () => {
+    if (enabled) {
+      setEnabled(false)
+      ctxRef.current?.suspend().catch(() => {}) // keeps the decoded buffer
+      return
+    }
+    const ctx = startAudio() // synchronous, inside the gesture
+    if (!ctx) return
+    loadBuffer(ctx)
+    setEnabled(true)
+  }
+
+  const label = enabled ? (loading ? 'LOADING' : 'THUNDER') : 'SILENT'
   return (
     <button
       className={`thunder-toggle ${enabled ? 'on' : 'off'}`}
       aria-pressed={enabled}
+      aria-busy={loading}
       aria-label={enabled ? 'Mute thunder' : 'Enable thunder'}
-      onClick={() => {
-        setEnabled((v) => !v)
-        setTimeout(ensureRunning, 30)
-      }}
+      onClick={toggle}
     >
       <SpeakerIcon muted={!enabled} />
-      <span className="thunder-label">{enabled ? 'THUNDER' : 'SILENT'}</span>
+      <span className="thunder-label">{label}</span>
     </button>
   )
 }
