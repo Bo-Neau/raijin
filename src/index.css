@@ -1078,7 +1078,9 @@ body {
   92%  { opacity: 0.08; }
   100% { transform: translate3d(var(--drift, 0), 110vh, 0); opacity: 0; }
 }
-@media (max-width: 768px) { .dust-particles { display: none; } }
+@media (max-width: 768px), (pointer: coarse) and (max-width: 1180px) {
+  .dust-particles { display: none; }
+}
 
 /* ── Thunder toggle (Apple-style speaker, bottom-right) ─────────────────── */
 .thunder-toggle {
@@ -2263,8 +2265,12 @@ button:focus-visible {
    most expensive layer types there are. A desktop GPU absorbs that; a phone
    GPU is fill-rate bound and drops frames. Rain and StormClouds were already
    gated off mobile in App.tsx; these are the layers that were not.
+
+   The condition below must stay identical to MOBILE_QUERY in App.tsx. When
+   the two disagreed, a phone in landscape or a tablet (coarse pointer, width
+   above 768) took the heavy path in CSS *and* mounted the heavy components.
    ══════════════════════════════════════════════════════════════════════════ */
-@media (max-width: 768px) {
+@media (max-width: 768px), (pointer: coarse) and (max-width: 1180px) {
   /* Fog was the single biggest remaining cost: two layers at 7.7 Mpx each
      (200% x 140% of the viewport), each running feTurbulence at 3-4 octaves
      plus a 14-22px blur. SVG filters are not GPU-accelerated on mobile
@@ -2303,7 +2309,24 @@ button:focus-visible {
   }
 
   /* The afterimage is a full-viewport `mix-blend-mode: screen` layer that is
-     only ever visible for a few hundred ms at peak. Keeping it promoted the
-     whole time costs a composited buffer for no benefit. */
-  .afterimage { will-change: auto; }
+     only ever visible for a few hundred ms at peak. It is no longer rendered
+     at all on mobile (see FrameSequence); this is belt-and-braces. */
+  .afterimage { will-change: auto; display: none; }
+
+  /* ── Sustained load ──────────────────────────────────────────────────────
+     The fixes above cut peak cost. These cut *continuous* cost, which is what
+     heats a phone up: a GPU under sustained load thermally throttles, which
+     is why a page can feel fine for the first minute and worse after five.
+
+     `cameraZoom` scales a full-bleed image forever. At 4% over 30s it is
+     close to imperceptible on a 375px-wide screen, and holding a scaled
+     full-viewport layer live costs the compositor on every frame. */
+  .camera-zoom { animation: none; }
+
+  /* Each strike animates `filter` over 1500ms on a full-bleed image — a
+     shader pass across the whole viewport for a second and a half, every few
+     seconds. Shortening the tail keeps the afterglow readable while cutting
+     roughly two thirds of that sustained work. */
+  .frame-seq-img { transition: filter 500ms ease-out; }
+  .frame-seq-fg-img { transition: opacity 600ms ease-out; }
 }

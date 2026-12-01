@@ -45,22 +45,35 @@ const prefersReducedMotion = () =>
   typeof window !== 'undefined' &&
   window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
+/**
+ * ONE definition of "mobile", used by the hook, the plain helper, and the
+ * matching @media block in index.css. These used to disagree: isMobile() was
+ * `(max-width: 768px), (pointer: coarse)` while useIsMobile() was width-only.
+ * The consequence was that a phone in landscape or a tablet (coarse pointer,
+ * width > 768) mounted the FULL desktop effect stack — canvas rain and the
+ * feDisplacementMap storm clouds — while simultaneously taking the mobile
+ * code path elsewhere. The width cap keeps large touch-screen desktops on the
+ * full experience; it is phones and tablets we want on the light path.
+ *
+ * Keep this string in sync with the MOBILE RASTER BUDGET block in index.css.
+ */
+const MOBILE_QUERY = '(max-width: 768px), (pointer: coarse) and (max-width: 1180px)'
+
 const isMobile = () =>
   typeof window !== 'undefined' &&
-  window.matchMedia?.('(max-width: 768px), (pointer: coarse)').matches
+  window.matchMedia?.(MOBILE_QUERY).matches
 
-/** React-friendly variant of isMobile() that updates on viewport change */
-function useIsMobile(threshold = 768) {
-  const query = `(max-width: ${threshold}px)`
+/** React-friendly variant of isMobile() that updates on rotation/resize. */
+function useIsMobile() {
   const [mobile, setMobile] = useState(() =>
-    typeof window !== 'undefined' && window.matchMedia?.(query).matches,
+    typeof window !== 'undefined' && window.matchMedia?.(MOBILE_QUERY).matches,
   )
   useEffect(() => {
-    const mq = window.matchMedia(query)
+    const mq = window.matchMedia(MOBILE_QUERY)
     const handler = (e: MediaQueryListEvent) => setMobile(e.matches)
     mq.addEventListener('change', handler)
     return () => mq.removeEventListener('change', handler)
-  }, [query])
+  }, [])
   return mobile
 }
 
@@ -117,11 +130,46 @@ function MobileNav({ links }: { links: NavLink[] }) {
 
 // ── FrameSequence (enhanced) ──────────────────────────────────────────────
 function FrameSequence({ onFlashChange }: { onFlashChange?: (f: boolean) => void }) {
-  const mobile = isMobile()
-  // On mobile, only pre-decode the frames the scheduler actually shows
-  // (~ 1 MB total instead of ~ 4-5 MB across all 21 frames).
-  const preloadIndices = mobile ? [REST_FRAME, ...STRIKE_FRAMES] : FRAMES.map((_, i) => i)
-  const preloadHint = mobile ? 'lazy' : 'eager'
+  const mobile = useIsMobile()
+
+  /**
+   * Warm the frames properly.
+   *
+   * The old approach rendered every frame into a hidden 1x1 `.frame-preload`
+   * box, and on mobile tagged them `loading="lazy"`. Both halves were wrong:
+   * lazy images inside a 1px, opacity:0, z-index:-1 box are not reliably
+   * fetched at all (measured: 2 of the 7 frames never loaded), and an <img>
+   * painted at 1x1 gives the browser no reason to keep a full-size decode.
+   * So the scheduler would swap to a frame that had to be fetched and decoded
+   * right then — a hitch in the middle of a strike.
+   *
+   * Decoding through Image.decode() instead guarantees both the fetch AND a
+   * full-size decode, and holding the objects in a ref keeps them resident,
+   * so a strike is a pure src swap with no decode on the critical path.
+   */
+  const warmRef = useRef<HTMLImageElement[]>([])
+  useEffect(() => {
+    let cancelled = false
+    // Mirror what <picture> picks, so we warm the file the browser will use.
+    let useWebp = true
+    try {
+      useWebp = document.createElement('canvas')
+        .toDataURL('image/webp').startsWith('data:image/webp')
+    } catch { useWebp = false }
+
+    const wanted = [REST_FRAME, ...STRIKE_FRAMES]
+    const imgs = wanted.map((i) => {
+      const img = new Image()
+      img.decoding = 'async'
+      img.src = useWebp ? FRAMES[i].webp : FRAMES[i].jpg
+      // decode() rejects if the image is replaced or the element is discarded;
+      // nothing to do about it, and the <img> fallback still works.
+      img.decode?.().catch(() => {})
+      return img
+    })
+    if (!cancelled) warmRef.current = imgs
+    return () => { cancelled = true; warmRef.current = [] }
+  }, [])
 
   const [frameIdx, setFrameIdx] = useState(REST_FRAME)
   const [phase, setPhase] = useState<Phase>('rest')
@@ -146,8 +194,15 @@ function FrameSequence({ onFlashChange }: { onFlashChange?: (f: boolean) => void
   useEffect(() => {
     if (!inView) return
     let cancelled = false
+    // Handles are dropped from the list once they fire. Previously every
+    // timeout was pushed and nothing was ever removed, so across a session
+    // the array grew without bound (~7 entries per strike, forever) and
+    // cleanup had to walk the whole history to cancel a handful of live ones.
     const queue = (ms: number, fn: () => void) => {
-      const t = setTimeout(() => { if (!cancelled) fn() }, ms)
+      const t = setTimeout(() => {
+        timersRef.current = timersRef.current.filter((x) => x !== t)
+        if (!cancelled) fn()
+      }, ms)
       timersRef.current.push(t)
     }
     const pickStrike = () => STRIKE_FRAMES[Math.floor(Math.random() * STRIKE_FRAMES.length)]
@@ -229,30 +284,28 @@ function FrameSequence({ onFlashChange }: { onFlashChange?: (f: boolean) => void
           </div>
         </div>
 
-        {/* Afterimage — duplicate frame, screen blend, holds 400ms then fades */}
-        <div className="afterimage parallax">
-          <picture>
-            <source srcSet={current.webp} type="image/webp" />
-            <img
-              src={current.jpg}
-              alt=""
-              className="frame-seq-img"
-              style={{ filter: `brightness(${peak}) contrast(1.1) saturate(0)` }}
-              decoding="async"
-            />
-          </picture>
-        </div>
+        {/* Afterimage — duplicate frame, screen blend, holds 400ms then fades.
+            Desktop only: it is a second full-viewport layer that blends and
+            animates a filter on every strike, and it is visible for only a few
+            hundred ms. On a phone that is sustained GPU work for a detail you
+            barely register. */}
+        {!mobile && (
+          <div className="afterimage parallax">
+            <picture>
+              <source srcSet={current.webp} type="image/webp" />
+              <img
+                src={current.jpg}
+                alt=""
+                className="frame-seq-img"
+                style={{ filter: `brightness(${peak}) contrast(1.1) saturate(0)` }}
+                decoding="async"
+              />
+            </picture>
+          </div>
+        )}
 
         <div className="frame-seq-overlay" />
 
-        <div className="frame-preload" aria-hidden>
-          {preloadIndices.map((i) => (
-            <picture key={i}>
-              <source srcSet={FRAMES[i].webp} type="image/webp" />
-              <img src={FRAMES[i].jpg} alt="" loading={preloadHint} decoding="async" />
-            </picture>
-          ))}
-        </div>
       </div>
 
       {/* Foreground "near clouds" — 1.08×, blurred, desat, sits BEHIND logo */}
@@ -416,6 +469,15 @@ function ThunderEngine() {
     src.connect(env).connect(master)
     src.start(now, startOffset)
     src.stop(now + playableDur + 0.05)
+
+    // Tear the nodes out of the graph once the sample finishes. Without this
+    // every strike left its GainNode permanently connected to master, so the
+    // audio graph grew by one summing input per strike and kept processing
+    // all of them for the life of the page.
+    src.onended = () => {
+      try { src.disconnect(); env.disconnect() } catch { /* already gone */ }
+      src.onended = null
+    }
   }, [])
 
   useEffect(() => {
@@ -821,7 +883,7 @@ const NAV_LINKS: NavLink[] = [
 export default function App() {
   const [loaded, setLoaded] = useState(false)
   const [isFlashing, setIsFlashing] = useState(false)
-  const mobile = useIsMobile(768)
+  const mobile = useIsMobile()
   useRevealObserver()
   useEffect(() => {
     const t = setTimeout(() => setLoaded(true), 40)
