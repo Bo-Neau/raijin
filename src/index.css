@@ -190,8 +190,10 @@ body {
 .afterimage .frame-seq-img { opacity: 1; transition: none; }
 
 .frame-seq.flashing .frame-seq-img {
-  /* During flash = quick rise to peak */
-  transition: filter 120ms ease-out;
+  /* During flash = quick rise to peak. Must name `opacity`: the strike is
+     opacity-driven now, and leaving `filter` here meant the rise was not
+     transitioned at all. */
+  transition: opacity 120ms ease-out;
 }
 
 /* Off-screen preload sled — keeps every frame decoded & resident in memory
@@ -2292,7 +2294,7 @@ button:focus-visible {
 
 /* Each strike animates `filter` over 1500ms across a full-bleed image — a
    viewport-wide shader pass for a second and a half, every few seconds. */
-.site[data-fx="minimal"] .frame-seq-img { transition: filter 500ms ease-out; }
+.site[data-fx="minimal"] .frame-seq-img { transition: opacity 500ms ease-out; }
 .site[data-fx="minimal"] .frame-seq-fg-img { transition: opacity 600ms ease-out; }
 
 .site[data-fx="minimal"] .dust-particles { display: none; }
