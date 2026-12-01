@@ -625,9 +625,11 @@ body {
   position: fixed;
   inset: 0;
   z-index: 250;
-  background: rgba(6, 6, 6, 0.94);
-  -webkit-backdrop-filter: blur(24px);
-          backdrop-filter: blur(24px);
+  /* No `backdrop-filter`. The toggle that opens this is only displayed below
+     768px, so the drawer only ever appears on phones -- and a full-viewport
+     24px blur behind a 98.5%-opaque fill is invisible work on exactly the
+     gesture the user is watching. Fill, don't blur. */
+  background: rgba(6, 6, 6, 0.985);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2013,6 +2015,17 @@ button:focus-visible {
   .service-row-link { justify-self: start; align-self: start; }
 }
 
+/* The Services CTAs are 11px mono caps -- an 85x17 hit area, under the 24x24
+   WCAG 2.2 minimum and well under the 44px a thumb actually needs. Grow the
+   hit area with padding and take it straight back out with a matching
+   negative margin, so the target is 45px tall and the layout is unmoved. */
+@media (max-width: 768px), (pointer: coarse) and (max-width: 1180px) {
+  .service-row-link {
+    padding: 14px 0;
+    margin: -14px 0;
+  }
+}
+
 /* ── Reviews ────────────────────────────────────────────────────────── */
 .section-reviews {
   padding: 140px 8vw 110px;
@@ -2299,11 +2312,3 @@ button:focus-visible {
 
 .site[data-fx="minimal"] .dust-particles { display: none; }
 
-/* A full-screen 24px backdrop blur behind a 94%-opaque fill is invisible, but
-   the browser still blurs the whole viewport behind it while the drawer fades
-   in — a jank spike on exactly the gesture the user is watching. */
-.site[data-fx="minimal"] .mobile-nav-drawer {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  background: rgba(6, 6, 6, 0.985);
-}
