@@ -63,6 +63,65 @@ const isMobile = () =>
   typeof window !== 'undefined' &&
   window.matchMedia?.(MOBILE_QUERY).matches
 
+/**
+ * Effects tier.
+ *
+ * The atmospheric layers are sized in percentages of the viewport (fog is
+ * 200%x140%, the cloud bands 120%x75%), so the pixel area they cover — and
+ * therefore their cost — scales with viewport area x DPR^2. Measured, the
+ * SVG-filtered area runs about 7.4x the viewport, which means:
+ *
+ *     1366x768  @1x  ->    7.8 Mpx
+ *     1920x1080 @1x  ->   15.3 Mpx
+ *     1440x900  @2x  ->   38.4 Mpx
+ *     1728x1117 @2x  ->   57.1 Mpx
+ *     2560x1440 @2x  ->  109.1 Mpx
+ *
+ * A 14x spread across ordinary desktops, which is why the same build is
+ * smooth on one machine and not on the next. feTurbulence is per-pixel Perlin
+ * noise and largely CPU-bound, so a fast GPU does not rescue the big screens.
+ *
+ * So the tier is chosen from the actual pixel budget rather than from a
+ * device category. hardwareConcurrency/deviceMemory catch the other failure
+ * mode: an old, weak machine on a small, low-DPI panel, which the pixel
+ * count alone would wrongly call cheap.
+ */
+export type FxTier = 'full' | 'reduced' | 'minimal'
+
+/** Above this many device pixels, the %-sized SVG layers stop being viable. */
+const FX_FULL_MAX_DEVICE_PX = 3.5e6
+
+function computeFxTier(): FxTier {
+  if (typeof window === 'undefined') return 'full'
+  if (window.matchMedia?.(MOBILE_QUERY).matches) return 'minimal'
+  const dpr = Math.min(window.devicePixelRatio || 1, 3)
+  const devicePx = window.innerWidth * dpr * window.innerHeight * dpr
+  const nav = navigator as Navigator & { deviceMemory?: number }
+  const cores = nav.hardwareConcurrency || 8
+  const memGB = nav.deviceMemory ?? 8 // Chromium-only; assume fine elsewhere
+  if (devicePx > FX_FULL_MAX_DEVICE_PX || cores <= 4 || memGB <= 4) return 'reduced'
+  return 'full'
+}
+
+/** Re-evaluates on resize and on moving the window between monitors. */
+function useFxTier(): FxTier {
+  const [tier, setTier] = useState<FxTier>(computeFxTier)
+  useEffect(() => {
+    let raf = 0
+    const update = () => { raf = 0; setTier(computeFxTier()) }
+    const onResize = () => { if (!raf) raf = requestAnimationFrame(update) }
+    const mq = window.matchMedia(MOBILE_QUERY)
+    window.addEventListener('resize', onResize, { passive: true })
+    mq.addEventListener('change', update)
+    return () => {
+      window.removeEventListener('resize', onResize)
+      mq.removeEventListener('change', update)
+      if (raf) cancelAnimationFrame(raf)
+    }
+  }, [])
+  return tier
+}
+
 /** React-friendly variant of isMobile() that updates on rotation/resize. */
 function useIsMobile() {
   const [mobile, setMobile] = useState(() =>
@@ -883,14 +942,14 @@ const NAV_LINKS: NavLink[] = [
 export default function App() {
   const [loaded, setLoaded] = useState(false)
   const [isFlashing, setIsFlashing] = useState(false)
-  const mobile = useIsMobile()
+  const fx = useFxTier()
   useRevealObserver()
   useEffect(() => {
     const t = setTimeout(() => setLoaded(true), 40)
     return () => clearTimeout(t)
   }, [])
   return (
-    <div className={`site ${loaded ? 'loaded' : ''}`}>
+    <div className={`site ${loaded ? 'loaded' : ''}`} data-fx={fx}>
       <div className="grain" aria-hidden />
       <ScrollProgress />
 
@@ -914,14 +973,19 @@ export default function App() {
 
         <Fog active={isFlashing} intensity={0.55} speed={1.2} />
 
-        {/* Heavy atmospheric effects — desktop only. On phones the FrameSequence
-            + Fog + BreathingVignette + FlashOverlay carry the mood without
-            frying the GPU or battery. */}
-        {!mobile && <StormClouds />}
+        {/* Heavy atmospheric effects, gated on the measured pixel budget.
+            StormClouds runs two feDisplacementMap filters over ~1.8x the
+            viewport, so it is reserved for the 'full' tier. Fog stays mounted
+            at every tier but switches to a gradient bloom below 'full' (see
+            index.css) — it is the single most expensive layer, at ~5.6x the
+            viewport of turbulence plus a 14-22px blur. */}
+        {fx === 'full' && <StormClouds />}
 
-        {!mobile && (
+        {fx !== 'minimal' && (
           <RainBackground
-            intensity={260}
+            // Fewer drops once the canvas is backing a large/high-DPI
+            // surface: the per-frame clearRect alone scales with that area.
+            intensity={fx === 'full' ? 260 : 150}
             speed={0.9}
             angle={10}
             color="rgba(174, 194, 224, 0.55)"

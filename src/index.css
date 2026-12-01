@@ -1092,8 +1092,11 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.14);
   color: var(--gray-200);
   border-radius: 999px;
-  backdrop-filter: blur(10px);
+  /* Prefixed first: the CSS minifier drops the unprefixed property when the
+     standard one is written first, which silently removed this blur in
+     browsers that only support `backdrop-filter` (Firefox). */
   -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
   cursor: pointer;
   font-family: var(--font-mono);
   font-size: 0.62rem;
@@ -2258,75 +2261,88 @@ button:focus-visible {
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
-   MOBILE RASTER BUDGET
-   A phone screen is ~2.7 device-megapixels (375x812 at DPR 3). Measured at
-   that viewport, the hero was handing the GPU roughly 24 Mpx of *filtered and
-   blended* layers to rasterize per frame — about 9x the screen area, in the
-   most expensive layer types there are. A desktop GPU absorbs that; a phone
-   GPU is fill-rate bound and drops frames. Rain and StormClouds were already
-   gated off mobile in App.tsx; these are the layers that were not.
+   EFFECTS TIERS  (driven by data-fx on .site — see useFxTier in App.tsx)
 
-   The condition below must stay identical to MOBILE_QUERY in App.tsx. When
-   the two disagreed, a phone in landscape or a tablet (coarse pointer, width
-   above 768) took the heavy path in CSS *and* mounted the heavy components.
+   The atmospheric layers are sized in percentages of the viewport, so their
+   pixel area scales with viewport area x DPR^2. Measured, the SVG-filtered
+   area is ~7.4x the viewport: 7.8 Mpx on a 1366x768 laptop, 109 Mpx on a 4K
+   panel at DPR 2. A 14x spread across ordinary desktops, which is why one
+   machine is smooth and the next is not. feTurbulence is per-pixel Perlin
+   noise and largely CPU-bound, so a fast GPU does not save the big screens.
+
+     full     — everything. Small/low-DPI displays on healthy hardware.
+     reduced  — gradient fog instead of turbulence, no storm clouds, thinner
+                rain. Large or high-DPI displays, or few cores / little RAM.
+     minimal  — phones and tablets. Also drops the page-wide blend layers.
+
+   JS always runs here (the site is a React SPA), so the attribute is a safe
+   thing to key off; the prefers-reduced-motion block below is unaffected.
    ══════════════════════════════════════════════════════════════════════════ */
-@media (max-width: 768px), (pointer: coarse) and (max-width: 1180px) {
-  /* Fog was the single biggest remaining cost: two layers at 7.7 Mpx each
-     (200% x 140% of the viewport), each running feTurbulence at 3-4 octaves
-     plus a 14-22px blur. SVG filters are not GPU-accelerated on mobile
-     Safari, so that is per-pixel Perlin noise on the CPU — and it had to be
-     recomputed as the layer's transform animated. Swapped for a gradient
-     bloom: same soft flare on a strike, no per-pixel noise, composited. */
-  .fog-layer-back,
-  .fog-layer-front {
-    filter: none;
-    will-change: opacity;
-    background-color: transparent;
-    background-repeat: no-repeat;
-  }
-  .fog-layer-back {
-    background-image:
-      radial-gradient(ellipse 70% 45% at 30% 38%, rgba(240, 248, 255, 0.50) 0%, rgba(240, 248, 255, 0) 68%),
-      radial-gradient(ellipse 55% 38% at 72% 55%, rgba(240, 248, 255, 0.34) 0%, rgba(240, 248, 255, 0) 72%);
-  }
-  .fog-layer-front {
-    background-image:
-      radial-gradient(ellipse 60% 40% at 58% 44%, rgba(240, 248, 255, 0.42) 0%, rgba(240, 248, 255, 0) 70%);
-  }
 
-  /* 3.9 Mpx of `mix-blend-mode: overlay` pinned at z-index 9999 forces the
-     compositor to re-blend the entire page on every scroll frame — to show a
-     texture sitting at 4% opacity. Not worth its cost on a phone. */
-  .grain { display: none; }
+/* ── Cheap fog: 'reduced' and 'minimal' ─────────────────────────────────────
+   Fog is the single most expensive layer — two 200%x140% surfaces running
+   feTurbulence at 3-4 octaves plus a 14-22px blur, about 5.6x the viewport.
+   The gradient bloom below reads much the same during a strike and costs a
+   composite instead of per-pixel noise. */
+.site[data-fx="reduced"] .fog-layer-back,
+.site[data-fx="reduced"] .fog-layer-front,
+.site[data-fx="minimal"] .fog-layer-back,
+.site[data-fx="minimal"] .fog-layer-front {
+  filter: none;
+  will-change: opacity;
+  background-color: transparent;
+  background-repeat: no-repeat;
+}
+.site[data-fx="reduced"] .fog-layer-back,
+.site[data-fx="minimal"] .fog-layer-back {
+  background-image:
+    radial-gradient(ellipse 70% 45% at 30% 38%, rgba(240, 248, 255, 0.50) 0%, rgba(240, 248, 255, 0) 68%),
+    radial-gradient(ellipse 55% 38% at 72% 55%, rgba(240, 248, 255, 0.34) 0%, rgba(240, 248, 255, 0) 72%);
+}
+.site[data-fx="reduced"] .fog-layer-front,
+.site[data-fx="minimal"] .fog-layer-front {
+  background-image:
+    radial-gradient(ellipse 60% 40% at 58% 44%, rgba(240, 248, 255, 0.42) 0%, rgba(240, 248, 255, 0) 70%);
+}
 
-  /* `backdrop-filter` on a position:fixed element makes the browser re-blur
-     whatever is behind it every scroll frame. A solid fill reads the same at
-     this size. */
-  .thunder-toggle {
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-    background: rgba(10, 10, 12, 0.88);
-  }
+/* ── 'minimal' only: phones and tablets ──────────────────────────────────── */
 
-  /* The afterimage is a full-viewport `mix-blend-mode: screen` layer that is
-     only ever visible for a few hundred ms at peak. It is no longer rendered
-     at all on mobile (see FrameSequence); this is belt-and-braces. */
-  .afterimage { will-change: auto; display: none; }
+/* 3.9 Mpx of `mix-blend-mode: overlay` pinned at z-index 9999 forces the
+   compositor to re-blend the whole page on every scroll frame — to show a
+   texture sitting at 4% opacity. */
+.site[data-fx="minimal"] .grain { display: none; }
 
-  /* ── Sustained load ──────────────────────────────────────────────────────
-     The fixes above cut peak cost. These cut *continuous* cost, which is what
-     heats a phone up: a GPU under sustained load thermally throttles, which
-     is why a page can feel fine for the first minute and worse after five.
+/* `backdrop-filter` on a position:fixed element re-blurs its backdrop every
+   scroll frame. A solid fill reads the same at this size. */
+.site[data-fx="minimal"] .thunder-toggle {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: rgba(10, 10, 12, 0.88);
+}
 
-     `cameraZoom` scales a full-bleed image forever. At 4% over 30s it is
-     close to imperceptible on a 375px-wide screen, and holding a scaled
-     full-viewport layer live costs the compositor on every frame. */
-  .camera-zoom { animation: none; }
+/* Not rendered at this tier (see FrameSequence); belt-and-braces. */
+.site[data-fx="minimal"] .afterimage { will-change: auto; display: none; }
 
-  /* Each strike animates `filter` over 1500ms on a full-bleed image — a
-     shader pass across the whole viewport for a second and a half, every few
-     seconds. Shortening the tail keeps the afterglow readable while cutting
-     roughly two thirds of that sustained work. */
-  .frame-seq-img { transition: filter 500ms ease-out; }
-  .frame-seq-fg-img { transition: opacity 600ms ease-out; }
+/* Sustained load. The rules above cut peak cost; these cut *continuous* cost,
+   which is what heats a phone up — and a thermally throttled GPU is why a
+   page can feel fine for a minute and worse after five.
+
+   `cameraZoom` scales a full-bleed image forever; 4% over 30s is close to
+   imperceptible at 375px wide. */
+.site[data-fx="minimal"] .camera-zoom { animation: none; }
+
+/* Each strike animates `filter` over 1500ms across a full-bleed image — a
+   viewport-wide shader pass for a second and a half, every few seconds. */
+.site[data-fx="minimal"] .frame-seq-img { transition: filter 500ms ease-out; }
+.site[data-fx="minimal"] .frame-seq-fg-img { transition: opacity 600ms ease-out; }
+
+.site[data-fx="minimal"] .dust-particles { display: none; }
+
+/* A full-screen 24px backdrop blur behind a 94%-opaque fill is invisible, but
+   the browser still blurs the whole viewport behind it while the drawer fades
+   in — a jank spike on exactly the gesture the user is watching. */
+.site[data-fx="minimal"] .mobile-nav-drawer {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: rgba(6, 6, 6, 0.985);
 }
